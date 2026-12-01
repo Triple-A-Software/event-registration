@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AppState, database,
     lang::Lang,
+    model::Kind,
     utils::{AppResult, local},
 };
 
@@ -32,7 +33,8 @@ struct Row {
 pub async fn upcoming(State(state): State<AppState>, Query(q): Query<LangQuery>) -> AppResult<Html<String>> {
     let lang = Lang::from_code(q.lang.as_deref());
     let now = Utc::now().naive_utc();
-    let mut events: Vec<_> = database::overview(&state.db, &state.cms_db)
+    // posts have no date to be upcoming by
+    let mut events: Vec<_> = database::overview(&state.db, &state.cms_db, Kind::Event)
         .await?
         .into_iter()
         .filter(|e| e.public && e.config.as_ref().is_some_and(|c| c.enabled))

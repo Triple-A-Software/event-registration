@@ -11,8 +11,10 @@ import Settings from "./pages/Settings.vue";
 const router = createRouter({
     history: createWebHashHistory(),
     routes: [
-        { path: "/", component: Events },
-        { path: "/events/:id", component: Event, props: (r) => ({ id: Number(r.params.id) }) },
+        { path: "/", component: Events, props: { kind: "event" } },
+        { path: "/events/:id", component: Event, props: (r) => ({ id: Number(r.params.id), kind: "event" }) },
+        { path: "/posts", component: Events, props: { kind: "post" } },
+        { path: "/posts/:id", component: Event, props: (r) => ({ id: Number(r.params.id), kind: "post" }) },
         { path: "/settings", component: Settings },
     ],
 });

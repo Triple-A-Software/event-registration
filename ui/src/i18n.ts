@@ -1,7 +1,7 @@
 import { createI18n } from "vue-i18n";
 
 const en = {
-    nav: { events: "Events", settings: "Settings" },
+    nav: { events: "Events", posts: "Blog articles", settings: "Settings" },
     events: {
         title: "Event",
         date: "Date",
@@ -17,6 +17,11 @@ const en = {
         manage: "Manage",
         empty: "No events",
     },
+    posts: {
+        title: "Article",
+        deleted: "Deleted article",
+        empty: "No blog articles",
+    },
     config: {
         title: "Registration",
         enabled: "Registration enabled",
@@ -28,6 +33,7 @@ const en = {
         opensAtHint: "Empty = right away",
         closesAt: "Closes at",
         closesAtHint: "Empty = when the event starts",
+        closesAtHintPost: "Empty = open until fully booked",
         notifyEmail: "Notification address",
         notifyEmailHint: "Empty = the address from the settings",
         saved: "Saved",
@@ -66,7 +72,7 @@ const en = {
 };
 
 const de: typeof en = {
-    nav: { events: "Veranstaltungen", settings: "Einstellungen" },
+    nav: { events: "Veranstaltungen", posts: "Blogartikel", settings: "Einstellungen" },
     events: {
         title: "Veranstaltung",
         date: "Datum",
@@ -82,6 +88,11 @@ const de: typeof en = {
         manage: "Verwalten",
         empty: "Keine Veranstaltungen",
     },
+    posts: {
+        title: "Artikel",
+        deleted: "Gelöschter Artikel",
+        empty: "Keine Blogartikel",
+    },
     config: {
         title: "Anmeldung",
         enabled: "Anmeldung aktiv",
@@ -93,6 +104,7 @@ const de: typeof en = {
         opensAtHint: "Leer = sofort",
         closesAt: "Schließt am",
         closesAtHint: "Leer = bei Beginn der Veranstaltung",
+        closesAtHintPost: "Leer = offen, bis ausgebucht",
         notifyEmail: "Benachrichtigungsadresse",
         notifyEmailHint: "Leer = Adresse aus den Einstellungen",
         saved: "Gespeichert",

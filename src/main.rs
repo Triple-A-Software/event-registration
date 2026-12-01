@@ -26,6 +26,8 @@ async fn main() {
         .nest_service("/ui", ServeDir::new("ui/dist"))
         .route("/helper/event_registration", post(public::registration_helper))
         .route("/helper/event_spots", post(public::spots_helper))
+        .route("/helper/post_registration", post(public::post_registration_helper))
+        .route("/helper/post_spots", post(public::post_spots_helper))
         .route("/event-registration/submit", post(public::submit))
         .route("/event-registration/cancel", get(public::cancel_page).post(public::cancel))
         .route("/api/events", get(admin::events))

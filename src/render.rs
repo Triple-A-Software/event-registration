@@ -5,7 +5,7 @@ use crate::{
     antispam,
     availability::Availability,
     lang::Lang,
-    model::{EventConfig, Registration, Settings},
+    model::{EventConfig, Kind, Registration, Settings},
     utils::{escape_html, local},
 };
 
@@ -54,9 +54,10 @@ pub fn spots_badge(availability: &Availability, lang: Lang) -> String {
     )
 }
 
-/// `{{ event_registration(event.id) }}`: free spots and the form, or why registration is closed.
-/// `path` is the current page, the form redirects back there.
+/// `{{ event_registration(event.id) }}` or `{{ post_registration(post.id) }}`: free spots and the
+/// form, or why registration is closed. `path` is the current page, the form redirects back there.
 pub fn registration_block(
+    kind: Kind,
     event_id: i32,
     path: &str,
     availability: &Availability,
@@ -83,6 +84,7 @@ pub fn registration_block(
     .map(|m| config.capacity.map_or(m, |c| m.min(c)));
     if let Some(max_seats) = max_seats {
         out.push_str(&form(
+            kind,
             event_id,
             path,
             max_seats,
@@ -96,7 +98,7 @@ pub fn registration_block(
     out
 }
 
-fn form(event_id: i32, path: &str, max_seats: i32, waitlist: bool, settings: &Settings, lang: Lang) -> String {
+fn form(kind: Kind, event_id: i32, path: &str, max_seats: i32, waitlist: bool, settings: &Settings, lang: Lang) -> String {
     let field = |label: &str, input: String| format!(r#"<label class="er-field"><span>{label}</span>{input}</label>"#);
     let submit = if waitlist {
         lang.pick("Auf die Warteliste", "Join the waitlist")
@@ -105,7 +107,8 @@ fn form(event_id: i32, path: &str, max_seats: i32, waitlist: bool, settings: &Se
     };
     // <details> opens the form on click without JS
     let mut f = format!(
-        r#"<details class="er-toggle"><summary class="er-open">{submit}</summary><form class="er-form" method="post" action="/event-registration/submit"><input type="hidden" name="event_id" value="{event_id}"><input type="hidden" name="redirect" value="{path}"><input type="hidden" name="lang" value="{lang}"><div class="er-hp" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>"#,
+        r#"<details class="er-toggle"><summary class="er-open">{submit}</summary><form class="er-form" method="post" action="/event-registration/submit"><input type="hidden" name="kind" value="{kind}"><input type="hidden" name="event_id" value="{event_id}"><input type="hidden" name="redirect" value="{path}"><input type="hidden" name="lang" value="{lang}"><div class="er-hp" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>"#,
+        kind = kind.as_str(),
         path = escape_html(path),
         lang = lang.code(),
     );
@@ -294,6 +297,7 @@ mod tests {
 
     fn config(max_seats: i32, waitlist: bool) -> EventConfig {
         EventConfig {
+            kind: Kind::Event,
             event_id: 3,
             enabled: true,
             capacity: Some(10),
@@ -308,13 +312,14 @@ mod tests {
     }
 
     fn block(a: Availability, c: &EventConfig, s: &Settings) -> String {
-        registration_block(3, "/events/<x>", &a, c, s, Lang::De)
+        registration_block(Kind::Event, 3, "/events/<x>", &a, c, s, Lang::De)
     }
 
     #[test]
     fn form_carries_event_redirect_and_honeypot() {
         let out = block(Availability::Open { free: Some(12) }, &config(1, false), &Settings::default());
         assert!(out.contains("Noch 12 Plätze frei"));
+        assert!(out.contains(r#"name="kind" value="event""#));
         assert!(out.contains(r#"name="event_id" value="3""#));
         assert!(out.contains(r#"name="redirect" value="/events/&lt;x&gt;""#));
         assert!(out.contains(r#"name="website""#));
@@ -370,6 +375,7 @@ mod tests {
     fn cancel_page_escapes() {
         let r = Registration {
             id: uuid::Uuid::new_v4(),
+            kind: Kind::Event,
             event_id: 3,
             name: "<b>Ann</b>".into(),
             email: "a@example.com".into(),

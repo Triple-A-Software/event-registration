@@ -7,15 +7,17 @@ Status: **built**. All routes in `plugin.json` are served: the two helpers, the 
 The CMS owns the events; the plugin only owns what registration adds to them. It reads two databases like blog-comments:
 
 - `DATABASE_URL`: its own `event_config`, `registration` and `settings`
-- `CMS_DATABASE_URL`: the `event` table, for title, slug, start/end and whether the event is public (`status = 'public' and deleted_at is null`)
+- `CMS_DATABASE_URL`: the `event` and `post` tables, for title, slug, start/end and whether the event or post is public (`status = 'public' and deleted_at is null`)
+
+Blog posts take registrations exactly like events. `kind` (`event` | `post`) says which table `event_id` points into, so the same number can be an event and a post without sharing spots. A post has no start: `start` is always `None`, so its registration closes only at `closes_at` or when it's full, mails show no date, and the dashboard card (upcoming events) leaves posts out.
 
 The databases are separate, so `event_config.event_id` has no foreign key and event titles in the admin are a second query, not a join. Neleto has no plugin hooks for event changes. A deleted or unpublished event just stops taking registrations; its registrations stay and are shown as "deleted event" in the admin.
 
 ## Data model
 
 ```
-event_config (1 per CMS event, optional)    registration (n per event_config)
-  event_id  PK = CMS event.id                 id uuid, event_id FK restrict
+event_config (1 per CMS event/post, opt.)   registration (n per event_config)
+  kind, event_id  PK = CMS event/post id      id uuid, (kind, event_id) FK restrict
   enabled                                     name, email, phone?, seats, comment?
   capacity?  (null = unlimited)               status: confirmed | waitlisted | cancelled
   max_seats_per_registration                  cancel_token (secret for the cancel link)
@@ -47,6 +49,7 @@ Pure functions, unit tested:
 |---|---|---|
 | `helpers` | `/helper/event_registration` | `{{ event_registration(event.id) }}`: free spots + form, or the reason it's closed |
 | `helpers` | `/helper/event_spots` | `{{ event_spots(event.id) }}`: free spots badge for event lists |
+| `helpers` | `/helper/post_registration`, `/helper/post_spots` | the same two for blog posts: `{{ post_registration(post.id) }}` |
 | `pages` | `/event-registration/submit` | form POST (no layout), redirects back with `?registration=<flag>` |
 | `pages` | `/event-registration/cancel` | GET `?token=`: confirm page; POST: cancel |
 | `api` | `/api/events` | CMS events with config, confirmed seats, waitlist size |
@@ -56,6 +59,8 @@ Pure functions, unit tested:
 | `api` | `/api/settings` | notify address, captcha |
 | `dashboard_cards` | `/dashboard/upcoming` | next public events with fill level |
 | `ui` | `/ui` | admin UI, Vue + Nuxt UI like form-plugin (`ui/`) |
+
+The events, registrations and export routes take `?kind=post` for blog posts and mean events without it.
 
 ## Public flow (`src/api/public.rs`, `src/render.rs`)
 

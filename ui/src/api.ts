@@ -1,5 +1,7 @@
 /** Types of the plugin's JSON, mirroring `src/model.rs`. */
 export type Status = "confirmed" | "waitlisted" | "cancelled";
+/** What takes registrations: a CMS event or a blog post. */
+export type Kind = "event" | "post";
 
 export interface CmsEvent {
     id: number;

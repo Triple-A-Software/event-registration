@@ -2,13 +2,35 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// The parts of a CMS `event` row the plugin needs. Read from `CMS_DATABASE_URL`.
+/// What takes registrations: a CMS event or a blog post.
+#[derive(sqlx::Type, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[sqlx(type_name = "target_kind", rename_all = "lowercase")]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Event,
+    Post,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Event => "event",
+            Kind::Post => "post",
+        }
+    }
+}
+
+/// The parts of a CMS `event` or `post` row the plugin needs. Read from `CMS_DATABASE_URL`.
 #[derive(sqlx::FromRow, Serialize, Clone, Debug)]
 pub struct CmsEvent {
+    /// set by the query functions, the CMS tables don't have it
+    #[sqlx(skip)]
+    pub kind: Kind,
     pub id: i32,
     pub slug: String,
     pub title: String,
-    /// the CMS stores `timestamp` without time zone, holding UTC
+    /// the CMS stores `timestamp` without time zone, holding UTC. Always `None` for posts.
     pub start: Option<NaiveDateTime>,
     pub end: Option<NaiveDateTime>,
 }
@@ -28,9 +50,11 @@ pub enum RegistrationStatus {
     Cancelled,
 }
 
-/// Registration options of one CMS event, see `migrations/*_init.sql`.
+/// Registration options of one CMS event or post, see `migrations/`.
 #[derive(sqlx::FromRow, Serialize, Clone, Debug)]
 pub struct EventConfig {
+    pub kind: Kind,
+    /// the CMS event's or post's id
     pub event_id: i32,
     pub enabled: bool,
     /// `None` = unlimited
@@ -38,7 +62,7 @@ pub struct EventConfig {
     pub max_seats_per_registration: i32,
     pub waitlist_enabled: bool,
     pub opens_at: Option<DateTime<Utc>>,
-    /// `None` = closes when the event starts
+    /// `None` = closes when the event starts; a post stays open
     pub closes_at: Option<DateTime<Utc>>,
     pub notify_email: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -48,6 +72,7 @@ pub struct EventConfig {
 #[derive(sqlx::FromRow, Serialize, Clone, Debug)]
 pub struct Registration {
     pub id: Uuid,
+    pub kind: Kind,
     pub event_id: i32,
     pub name: String,
     pub email: String,

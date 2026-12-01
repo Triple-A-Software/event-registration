@@ -7,55 +7,70 @@ use uuid::Uuid;
 use crate::{
     availability::{Rejection, decide, free_spots, to_promote},
     model::{
-        CmsEvent, EventConfig, EventConfigInput, EventOverview, NewRegistration, Registration, RegistrationStatus,
-        Settings,
+        CmsEvent, EventConfig, EventConfigInput, EventOverview, Kind, NewRegistration, Registration,
+        RegistrationStatus, Settings,
     },
 };
 
-/// A public, non-deleted CMS event.
-pub async fn cms_event(cms_db: &PgPool, id: i32) -> sqlx::Result<Option<CmsEvent>> {
-    sqlx::query_as(
-        r#"select id, slug, title, "start", "end" from "event"
-           where id = $1 and status = 'public' and deleted_at is null"#,
+/// Selects id, slug, title, start, end and public of the non-deleted CMS events or posts,
+/// narrowed by `filter`. Posts have no start, so the start never closes their registration.
+fn cms_query(kind: Kind, filter: &str) -> String {
+    let (table, start, end, order) = match kind {
+        Kind::Event => (r#""event""#, r#""start""#, r#""end""#, r#""start" desc nulls last, id desc"#),
+        Kind::Post => ("post", "null::timestamp", "null::timestamp", "publish_date desc nulls last, id desc"),
+    };
+    format!(
+        r#"select id, slug, title, {start} as "start", {end} as "end", status::text = 'public' as public
+           from {table} where deleted_at is null {filter} order by {order}"#
     )
-    .bind(id)
-    .fetch_optional(cms_db)
-    .await
 }
 
-/// A non-deleted CMS event of any status, for the admin and for mails.
-pub async fn cms_event_any(cms_db: &PgPool, id: i32) -> sqlx::Result<Option<CmsEvent>> {
-    sqlx::query_as(r#"select id, slug, title, "start", "end" from "event" where id = $1 and deleted_at is null"#)
+async fn cms_one(cms_db: &PgPool, kind: Kind, id: i32, filter: &str) -> sqlx::Result<Option<CmsEvent>> {
+    let event: Option<CmsEvent> = sqlx::query_as(&cms_query(kind, filter))
         .bind(id)
         .fetch_optional(cms_db)
-        .await
+        .await?;
+    Ok(event.map(|e| CmsEvent { kind, ..e }))
 }
 
-pub async fn get_config(db: &PgPool, event_id: i32) -> sqlx::Result<Option<EventConfig>> {
-    sqlx::query_as("select * from event_config where event_id = $1")
+/// A public, non-deleted CMS event or post.
+pub async fn cms_event(cms_db: &PgPool, kind: Kind, id: i32) -> sqlx::Result<Option<CmsEvent>> {
+    cms_one(cms_db, kind, id, "and id = $1 and status = 'public'").await
+}
+
+/// A non-deleted CMS event or post of any status, for the admin and for mails.
+pub async fn cms_event_any(cms_db: &PgPool, kind: Kind, id: i32) -> sqlx::Result<Option<CmsEvent>> {
+    cms_one(cms_db, kind, id, "and id = $1").await
+}
+
+pub async fn get_config(db: &PgPool, kind: Kind, event_id: i32) -> sqlx::Result<Option<EventConfig>> {
+    sqlx::query_as("select * from event_config where kind = $1 and event_id = $2")
+        .bind(kind)
         .bind(event_id)
         .fetch_optional(db)
         .await
 }
 
 /// Seats held by confirmed registrations, for showing free spots. Writes use the locked variant.
-pub async fn taken_seats(db: &PgPool, event_id: i32) -> sqlx::Result<i64> {
-    confirmed_seats(&mut *db.acquire().await?, event_id).await
+pub async fn taken_seats(db: &PgPool, kind: Kind, event_id: i32) -> sqlx::Result<i64> {
+    confirmed_seats(&mut *db.acquire().await?, kind, event_id).await
 }
 
 /// Locks the event's config row. Every write that changes who holds a spot takes this lock
 /// first, so registrations and cancellations of one event run one after the other.
-async fn lock_config(conn: &mut PgConnection, event_id: i32) -> sqlx::Result<Option<EventConfig>> {
-    sqlx::query_as("select * from event_config where event_id = $1 for update")
+async fn lock_config(conn: &mut PgConnection, kind: Kind, event_id: i32) -> sqlx::Result<Option<EventConfig>> {
+    sqlx::query_as("select * from event_config where kind = $1 and event_id = $2 for update")
+        .bind(kind)
         .bind(event_id)
         .fetch_optional(conn)
         .await
 }
 
-async fn confirmed_seats(conn: &mut PgConnection, event_id: i32) -> sqlx::Result<i64> {
+async fn confirmed_seats(conn: &mut PgConnection, kind: Kind, event_id: i32) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "select coalesce(sum(seats), 0)::bigint from registration where event_id = $1 and status = 'confirmed'",
+        "select coalesce(sum(seats), 0)::bigint from registration where kind = $1 and event_id = $2 and status = 'confirmed'",
     )
+    .bind(kind)
     .bind(event_id)
     .fetch_one(conn)
     .await
@@ -68,16 +83,17 @@ pub async fn register(
     now: DateTime<Utc>,
 ) -> sqlx::Result<Result<Registration, Rejection>> {
     let mut tx = db.begin().await?;
-    let config = lock_config(&mut tx, event.id).await?;
-    let taken = confirmed_seats(&mut tx, event.id).await?;
+    let config = lock_config(&mut tx, event.kind, event.id).await?;
+    let taken = confirmed_seats(&mut tx, event.kind, event.id).await?;
     let status = match decide(config.as_ref(), event.start_utc(), now, taken, input.seats) {
         Ok(status) => status,
         Err(rejection) => return Ok(Err(rejection)),
     };
     let inserted = sqlx::query_as(
-        r#"insert into registration (event_id, name, email, phone, seats, comment, status, language, base_url)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *"#,
+        r#"insert into registration (kind, event_id, name, email, phone, seats, comment, status, language, base_url)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *"#,
     )
+    .bind(event.kind)
     .bind(event.id)
     .bind(input.name.trim())
     .bind(input.email.trim())
@@ -102,10 +118,11 @@ pub async fn register(
 /// Moves waitlisted registrations up into free spots, see [`to_promote`]. Expects the config row
 /// to be locked by the caller's transaction.
 async fn promote_waitlist(conn: &mut PgConnection, config: &EventConfig) -> sqlx::Result<Vec<Registration>> {
-    let free = free_spots(config, confirmed_seats(conn, config.event_id).await?);
+    let free = free_spots(config, confirmed_seats(conn, config.kind, config.event_id).await?);
     let waitlist: Vec<(Uuid, i32)> = sqlx::query_as(
-        "select id, seats from registration where event_id = $1 and status = 'waitlisted' order by created_at",
+        "select id, seats from registration where kind = $1 and event_id = $2 and status = 'waitlisted' order by created_at",
     )
+    .bind(config.kind)
     .bind(config.event_id)
     .fetch_all(&mut *conn)
     .await?;
@@ -127,9 +144,12 @@ pub struct Changed {
 }
 
 /// Begins a transaction holding the event's config lock, see [`lock_config`].
-async fn begin_locked(db: &PgPool, event_id: i32) -> sqlx::Result<Option<(Transaction<'static, Postgres>, EventConfig)>> {
+async fn begin_locked(
+    db: &PgPool,
+    (kind, event_id): (Kind, i32),
+) -> sqlx::Result<Option<(Transaction<'static, Postgres>, EventConfig)>> {
     let mut tx = db.begin().await?;
-    Ok(lock_config(&mut tx, event_id).await?.map(|config| (tx, config)))
+    Ok(lock_config(&mut tx, kind, event_id).await?.map(|config| (tx, config)))
 }
 
 async fn promote_and_commit(mut tx: Transaction<'static, Postgres>, config: &EventConfig) -> sqlx::Result<Vec<Registration>> {
@@ -142,9 +162,9 @@ async fn promote_and_commit(mut tx: Transaction<'static, Postgres>, config: &Eve
     Ok(promoted)
 }
 
-async fn event_of(db: &PgPool, column: &str, value: Uuid) -> sqlx::Result<Option<i32>> {
+async fn event_of(db: &PgPool, column: &str, value: Uuid) -> sqlx::Result<Option<(Kind, i32)>> {
     // column is one of two literals, never input
-    sqlx::query_scalar(&format!("select event_id from registration where {column} = $1"))
+    sqlx::query_as(&format!("select kind, event_id from registration where {column} = $1"))
         .bind(value)
         .fetch_optional(db)
         .await
@@ -153,11 +173,11 @@ async fn event_of(db: &PgPool, column: &str, value: Uuid) -> sqlx::Result<Option
 /// Cancels by the token from the confirmation email. `None` if the token is unknown or the
 /// registration was already cancelled.
 pub async fn cancel(db: &PgPool, token: Uuid) -> sqlx::Result<Option<Changed>> {
-    let Some(event_id) = event_of(db, "cancel_token", token).await? else {
+    let Some(event) = event_of(db, "cancel_token", token).await? else {
         return Ok(None);
     };
     // config first, like `register`, so the two can't deadlock
-    let Some((mut tx, config)) = begin_locked(db, event_id).await? else {
+    let Some((mut tx, config)) = begin_locked(db, event).await? else {
         return Ok(None);
     };
     let Some(registration) = sqlx::query_as::<_, Registration>(
@@ -189,10 +209,10 @@ pub async fn set_status(
     id: Uuid,
     status: RegistrationStatus,
 ) -> sqlx::Result<Result<Option<(Changed, RegistrationStatus)>, Rejection>> {
-    let Some(event_id) = event_of(db, "id", id).await? else {
+    let Some(event) = event_of(db, "id", id).await? else {
         return Ok(Ok(None));
     };
-    let Some((mut tx, config)) = begin_locked(db, event_id).await? else {
+    let Some((mut tx, config)) = begin_locked(db, event).await? else {
         return Ok(Ok(None));
     };
     // safe to read before the update: status changes all hold the config lock
@@ -225,10 +245,10 @@ pub async fn set_status(
 }
 
 pub async fn delete_registration(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Changed>> {
-    let Some(event_id) = event_of(db, "id", id).await? else {
+    let Some(event) = event_of(db, "id", id).await? else {
         return Ok(None);
     };
-    let Some((mut tx, config)) = begin_locked(db, event_id).await? else {
+    let Some((mut tx, config)) = begin_locked(db, event).await? else {
         return Ok(None);
     };
     let Some(registration) = sqlx::query_as::<_, Registration>("delete from registration where id = $1 returning *")
@@ -246,21 +266,23 @@ pub async fn delete_registration(db: &PgPool, id: Uuid) -> sqlx::Result<Option<C
 /// the free spots from the waitlist right away. The upsert locks the row like [`lock_config`].
 pub async fn save_config(
     db: &PgPool,
+    kind: Kind,
     event_id: i32,
     input: &EventConfigInput,
 ) -> sqlx::Result<(EventConfig, Vec<Registration>)> {
     let mut tx = db.begin().await?;
     let config: EventConfig = sqlx::query_as(
         r#"insert into event_config
-             (event_id, enabled, capacity, max_seats_per_registration, waitlist_enabled, opens_at, closes_at, notify_email)
-           values ($1, $2, $3, $4, $5, $6, $7, $8)
-           on conflict (event_id) do update set
+             (kind, event_id, enabled, capacity, max_seats_per_registration, waitlist_enabled, opens_at, closes_at, notify_email)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           on conflict (kind, event_id) do update set
              enabled = excluded.enabled, capacity = excluded.capacity,
              max_seats_per_registration = excluded.max_seats_per_registration,
              waitlist_enabled = excluded.waitlist_enabled, opens_at = excluded.opens_at,
              closes_at = excluded.closes_at, notify_email = excluded.notify_email, updated_at = now()
            returning *"#,
     )
+    .bind(kind)
     .bind(event_id)
     .bind(input.enabled)
     .bind(input.capacity)
@@ -275,16 +297,12 @@ pub async fn save_config(
     Ok((config, promoted))
 }
 
-/// All CMS events plus configs whose event was deleted, with their seat counts, newest first.
-pub async fn overview(db: &PgPool, cms_db: &PgPool) -> sqlx::Result<Vec<EventOverview>> {
+/// All CMS events or posts plus configs whose event was deleted, with their seat counts, newest first.
+pub async fn overview(db: &PgPool, cms_db: &PgPool, kind: Kind) -> sqlx::Result<Vec<EventOverview>> {
     let events: Vec<(i32, String, String, Option<chrono::NaiveDateTime>, Option<chrono::NaiveDateTime>, bool)> =
-        sqlx::query_as(
-            r#"select id, slug, title, "start", "end", status::text = 'public' from "event"
-               where deleted_at is null order by "start" desc nulls last, id desc"#,
-        )
-        .fetch_all(cms_db)
-        .await?;
-    let mut configs: HashMap<i32, EventConfig> = sqlx::query_as::<_, EventConfig>("select * from event_config")
+        sqlx::query_as(&cms_query(kind, "")).fetch_all(cms_db).await?;
+    let mut configs: HashMap<i32, EventConfig> = sqlx::query_as::<_, EventConfig>("select * from event_config where kind = $1")
+        .bind(kind)
         .fetch_all(db)
         .await?
         .into_iter()
@@ -295,8 +313,9 @@ pub async fn overview(db: &PgPool, cms_db: &PgPool) -> sqlx::Result<Vec<EventOve
              coalesce(sum(seats) filter (where status = 'confirmed'), 0)::bigint,
              coalesce(sum(seats) filter (where status = 'waitlisted'), 0)::bigint,
              count(*) filter (where status <> 'cancelled')
-           from registration group by event_id"#,
+           from registration where kind = $1 group by event_id"#,
     )
+    .bind(kind)
     .fetch_all(db)
     .await?
     .into_iter()
@@ -310,7 +329,7 @@ pub async fn overview(db: &PgPool, cms_db: &PgPool) -> sqlx::Result<Vec<EventOve
         .into_iter()
         .map(|(id, slug, title, start, end, public)| {
             let config = configs.remove(&id);
-            row(id, Some(CmsEvent { id, slug, title, start, end }), public, config)
+            row(id, Some(CmsEvent { kind, id, slug, title, start, end }), public, config)
         })
         .collect();
     let mut orphans: Vec<EventConfig> = configs.into_values().collect();
@@ -322,13 +341,14 @@ pub async fn overview(db: &PgPool, cms_db: &PgPool) -> sqlx::Result<Vec<EventOve
 /// `search` matches name or email.
 pub async fn list_registrations(
     db: &PgPool,
+    kind: Kind,
     event_id: Option<i32>,
     status: Option<RegistrationStatus>,
     search: Option<&str>,
 ) -> sqlx::Result<Vec<Registration>> {
     sqlx::query_as(
         r#"select * from registration
-           where ($1::integer is null or event_id = $1)
+           where kind = $4 and ($1::integer is null or event_id = $1)
              and ($2::registration_status is null or status = $2)
              and ($3::text is null or name ilike '%' || $3 || '%' or email ilike '%' || $3 || '%')
            order by created_at"#,
@@ -336,15 +356,17 @@ pub async fn list_registrations(
     .bind(event_id)
     .bind(status)
     .bind(search)
+    .bind(kind)
     .fetch_all(db)
     .await
 }
 
 /// The event's notify address, else the plugin's.
-pub async fn notify_address(db: &PgPool, event_id: i32) -> sqlx::Result<Option<String>> {
+pub async fn notify_address(db: &PgPool, kind: Kind, event_id: i32) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar(
-        "select coalesce((select notify_email from event_config where event_id = $1), (select notify_email from settings))",
+        "select coalesce((select notify_email from event_config where kind = $1 and event_id = $2), (select notify_email from settings))",
     )
+    .bind(kind)
     .bind(event_id)
     .fetch_one(db)
     .await

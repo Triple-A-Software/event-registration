@@ -5,12 +5,13 @@ use chrono::{Duration, Utc};
 use event_registration::{
     availability::Rejection,
     database::{cancel, delete_registration, register, save_config, set_status},
-    model::{CmsEvent, EventConfigInput, NewRegistration, RegistrationStatus},
+    model::{CmsEvent, EventConfigInput, Kind, NewRegistration, RegistrationStatus},
 };
 use sqlx::PgPool;
 
 fn event() -> CmsEvent {
     CmsEvent {
+        kind: Kind::Event,
         id: 1,
         slug: "event".into(),
         title: "Event".into(),
@@ -33,9 +34,14 @@ fn input(email: &str, seats: i32) -> NewRegistration {
 }
 
 async fn configure(db: &PgPool, capacity: i32, waitlist: bool) {
+    configure_kind(db, Kind::Event, capacity, waitlist).await
+}
+
+async fn configure_kind(db: &PgPool, kind: Kind, capacity: i32, waitlist: bool) {
     sqlx::query(
-        "insert into event_config (event_id, enabled, capacity, max_seats_per_registration, waitlist_enabled) values (1, true, $1, 4, $2)",
+        "insert into event_config (kind, event_id, enabled, capacity, max_seats_per_registration, waitlist_enabled) values ($1, 1, true, $2, 4, $3)",
     )
+    .bind(kind)
     .bind(capacity)
     .bind(waitlist)
     .execute(db)
@@ -121,7 +127,7 @@ async fn admin_changes_fill_freed_spots(db: PgPool) {
         closes_at: None,
         notify_email: Some("  ".into()),
     };
-    let (saved, promoted) = save_config(&db, 1, &config).await.unwrap();
+    let (saved, promoted) = save_config(&db, Kind::Event, 1, &config).await.unwrap();
     assert_eq!(saved.notify_email, None);
     let mut ids: Vec<_> = promoted.iter().map(|r| r.id).collect();
     ids.sort();
@@ -138,4 +144,24 @@ async fn admin_changes_fill_freed_spots(db: PgPool) {
     let deleted = delete_registration(&db, b.id).await.unwrap().unwrap();
     assert_eq!(deleted.promoted.iter().map(|r| r.id).collect::<Vec<_>>(), vec![a2.id]);
     assert!(delete_registration(&db, b.id).await.unwrap().is_none());
+}
+
+#[ignore = "needs DATABASE_URL"]
+#[sqlx::test]
+async fn posts_and_events_keep_their_own_spots(db: PgPool) {
+    configure(&db, 1, false).await;
+    configure_kind(&db, Kind::Post, 1, false).await;
+    // same id as the event; a post has no start, so it stays open
+    let post = CmsEvent { kind: Kind::Post, start: None, ..event() };
+    let e = register(&db, &event(), &input("a@example.com", 1), Utc::now()).await.unwrap().unwrap();
+    assert_eq!(e.kind, Kind::Event);
+    assert_eq!(register(&db, &event(), &input("b@example.com", 1), Utc::now()).await.unwrap().unwrap_err(), Rejection::Full);
+    // the same address may register for both
+    let p = register(&db, &post, &input("a@example.com", 1), Utc::now()).await.unwrap().unwrap();
+    assert_eq!((p.kind, p.status), (Kind::Post, RegistrationStatus::Confirmed));
+
+    // cancelling the post frees the post's spot, not the event's
+    cancel(&db, p.cancel_token).await.unwrap().unwrap();
+    assert_eq!(register(&db, &event(), &input("b@example.com", 1), Utc::now()).await.unwrap().unwrap_err(), Rejection::Full);
+    assert!(register(&db, &post, &input("b@example.com", 1), Utc::now()).await.unwrap().is_ok());
 }

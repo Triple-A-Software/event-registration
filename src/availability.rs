@@ -113,6 +113,7 @@ mod tests {
 
     fn config(capacity: Option<i32>, waitlist: bool) -> EventConfig {
         EventConfig {
+            kind: crate::model::Kind::Event,
             event_id: 1,
             enabled: true,
             capacity,

@@ -14,34 +14,46 @@ use uuid::Uuid;
 use crate::{
     AppState, database, email,
     lang::Lang,
-    model::{EventConfigInput, EventOverview, Registration, RegistrationStatus, Settings},
+    model::{EventConfigInput, EventOverview, Kind, Registration, RegistrationStatus, Settings},
     utils::{AppError, AppResult, after_commit, local},
 };
 
-/// GET /api/events
-pub async fn events(State(state): State<AppState>) -> AppResult<Json<Vec<EventOverview>>> {
-    Ok(Json(database::overview(&state.db, &state.cms_db).await?))
+/// `?kind=post` for blog posts, events without it.
+#[derive(Deserialize)]
+pub struct KindQuery {
+    #[serde(default)]
+    pub kind: Kind,
 }
 
-async fn one(state: &AppState, id: i32) -> AppResult<EventOverview> {
+/// GET /api/events?kind=
+pub async fn events(State(state): State<AppState>, Query(q): Query<KindQuery>) -> AppResult<Json<Vec<EventOverview>>> {
+    Ok(Json(database::overview(&state.db, &state.cms_db, q.kind).await?))
+}
+
+async fn one(state: &AppState, kind: Kind, id: i32) -> AppResult<EventOverview> {
     // shortcut: builds the whole list for one row; fine for a few hundred events, filter in SQL
     // if a site ever has thousands
-    database::overview(&state.db, &state.cms_db)
+    database::overview(&state.db, &state.cms_db, kind)
         .await?
         .into_iter()
         .find(|e| e.id == id)
         .ok_or(AppError::NotFound)
 }
 
-/// GET /api/events/:id
-pub async fn event(State(state): State<AppState>, Path(id): Path<i32>) -> AppResult<Json<EventOverview>> {
-    Ok(Json(one(&state, id).await?))
+/// GET /api/events/:id?kind=
+pub async fn event(
+    State(state): State<AppState>,
+    Path(id): Path<i32>,
+    Query(q): Query<KindQuery>,
+) -> AppResult<Json<EventOverview>> {
+    Ok(Json(one(&state, q.kind, id).await?))
 }
 
-/// PUT /api/events/:id
+/// PUT /api/events/:id?kind=
 pub async fn save_event(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    Query(KindQuery { kind }): Query<KindQuery>,
     Json(input): Json<EventConfigInput>,
 ) -> AppResult<Json<EventOverview>> {
     let bad = |m: &str| Err(AppError::BadRequest(m.into()));
@@ -63,30 +75,32 @@ pub async fn save_event(
     {
         return bad("notify_email is not an email address");
     }
-    let event = database::cms_event_any(&state.cms_db, id).await?;
+    let event = database::cms_event_any(&state.cms_db, kind, id).await?;
     // a deleted event's existing config may still be changed, e.g. switched off
-    if event.is_none() && database::get_config(&state.db, id).await?.is_none() {
+    if event.is_none() && database::get_config(&state.db, kind, id).await?.is_none() {
         return Err(AppError::NotFound);
     }
-    let (_, promoted) = database::save_config(&state.db, id, &input).await?;
+    let (_, promoted) = database::save_config(&state.db, kind, id, &input).await?;
     if let Some(event) = &event {
         email::promoted(event, &promoted);
     }
-    Ok(Json(one(&state, id).await?))
+    Ok(Json(one(&state, kind, id).await?))
 }
 
 #[derive(Deserialize)]
 pub struct ListQuery {
+    #[serde(default)]
+    pub kind: Kind,
     pub event_id: Option<i32>,
     pub status: Option<RegistrationStatus>,
     pub q: Option<String>,
 }
 
-/// GET /api/registrations?event_id=&status=&q=
+/// GET /api/registrations?kind=&event_id=&status=&q=
 pub async fn registrations(State(state): State<AppState>, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<Registration>>> {
     let search = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
     Ok(Json(
-        database::list_registrations(&state.db, q.event_id, q.status, search).await?,
+        database::list_registrations(&state.db, q.kind, q.event_id, q.status, search).await?,
     ))
 }
 
@@ -107,7 +121,8 @@ pub async fn set_status(State(state): State<AppState>, Json(change): Json<Status
             ));
         }
     };
-    if let Some(event) = after_commit(database::cms_event_any(&state.cms_db, changed.registration.event_id).await) {
+    let r = &changed.registration;
+    if let Some(event) = after_commit(database::cms_event_any(&state.cms_db, r.kind, r.event_id).await) {
         let mut promoted = changed.promoted;
         // confirmed by hand from the waitlist: same mail as moving up on its own
         if previous == RegistrationStatus::Waitlisted && change.status == RegistrationStatus::Confirmed {
@@ -128,7 +143,8 @@ pub async fn delete(State(state): State<AppState>, Query(q): Query<IdQuery>) -> 
     let changed = database::delete_registration(&state.db, q.id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if let Some(event) = after_commit(database::cms_event_any(&state.cms_db, changed.registration.event_id).await) {
+    let r = &changed.registration;
+    if let Some(event) = after_commit(database::cms_event_any(&state.cms_db, r.kind, r.event_id).await) {
         email::promoted(&event, &changed.promoted);
     }
     Ok(Json(json!({ "success": true })))
@@ -136,15 +152,17 @@ pub async fn delete(State(state): State<AppState>, Query(q): Query<IdQuery>) -> 
 
 #[derive(Deserialize)]
 pub struct ExportQuery {
+    #[serde(default)]
+    pub kind: Kind,
     pub event_id: i32,
     pub lang: Option<String>,
 }
 
-/// GET /api/registrations/export?event_id=&lang=, semicolon-separated with a BOM so Excel opens it
+/// GET /api/registrations/export?kind=&event_id=&lang=, semicolon-separated with a BOM so Excel opens it
 /// with umlauts intact.
 pub async fn export(State(state): State<AppState>, Query(q): Query<ExportQuery>) -> AppResult<impl IntoResponse> {
     let lang = Lang::from_code(q.lang.as_deref());
-    let rows = database::list_registrations(&state.db, Some(q.event_id), None, None).await?;
+    let rows = database::list_registrations(&state.db, q.kind, Some(q.event_id), None, None).await?;
     let header = [
         "Name",
         lang.pick("E-Mail", "Email"),
@@ -183,7 +201,7 @@ pub async fn export(State(state): State<AppState>, Query(q): Query<ExportQuery>)
             (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
             (
                 header::CONTENT_DISPOSITION,
-                format!(r#"attachment; filename="registrations-{}.csv""#, q.event_id),
+                format!(r#"attachment; filename="registrations-{}-{}.csv""#, q.kind.as_str(), q.event_id),
             ),
         ],
         csv,

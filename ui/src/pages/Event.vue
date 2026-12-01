@@ -9,12 +9,13 @@ import {
     type EventOverview,
     eventStart,
     formatDate,
+    type Kind,
     type Registration,
     type Status,
     useApi,
 } from "@/api";
 
-const props = defineProps<{ id: number }>();
+const props = defineProps<{ id: number; kind: Kind }>();
 const { t, locale } = useI18n();
 const call = useApi();
 const toast = useToast();
@@ -50,7 +51,7 @@ function show(o: EventOverview) {
 
 async function save() {
     saving.value = true;
-    const o = await call(api<EventOverview>(`/api/events/${props.id}`, "PUT", config.value));
+    const o = await call(api<EventOverview>(`/api/events/${props.id}?kind=${props.kind}`, "PUT", config.value));
     saving.value = false;
     if (!o) return;
     show(o);
@@ -65,7 +66,7 @@ const status = ref<Status | "all">("all");
 const search = ref("");
 
 async function loadRegistrations() {
-    const params = new URLSearchParams({ event_id: String(props.id) });
+    const params = new URLSearchParams({ kind: props.kind, event_id: String(props.id) });
     if (status.value !== "all") params.set("status", status.value);
     if (search.value.trim()) params.set("q", search.value.trim());
     registrations.value = (await call(api<Registration[]>(`/api/registrations?${params}`))) ?? [];
@@ -80,14 +81,14 @@ watch(search, () => {
 });
 
 onMounted(async () => {
-    const o = await call(api<EventOverview>(`/api/events/${props.id}`));
+    const o = await call(api<EventOverview>(`/api/events/${props.id}?kind=${props.kind}`));
     if (o) show(o);
     await loadRegistrations();
 });
 
 async function refresh() {
     await loadRegistrations();
-    const o = await call(api<EventOverview>(`/api/events/${props.id}`));
+    const o = await call(api<EventOverview>(`/api/events/${props.id}?kind=${props.kind}`));
     if (o) overview.value = o;
 }
 
@@ -126,11 +127,13 @@ const columns = computed<TableColumn<Registration>[]>(() => [
 </script>
 
 <template>
-    <UButton to="/" variant="link" icon="i-lucide-arrow-left" class="mb-2 px-0">{{ t("back") }}</UButton>
+    <UButton :to="kind === 'post' ? '/posts' : '/'" variant="link" icon="i-lucide-arrow-left" class="mb-2 px-0">{{
+        t("back")
+    }}</UButton>
     <div class="mb-6">
-        <h1 class="text-xl font-semibold">{{ overview?.event?.title ?? t("events.deleted") }}</h1>
+        <h1 class="text-xl font-semibold">{{ overview?.event?.title ?? t(`${kind}s.deleted`) }}</h1>
         <p v-if="overview" class="text-muted">
-            {{ formatDate(eventStart(overview.event), locale) }} ·
+            <template v-if="kind === 'event'">{{ formatDate(eventStart(overview.event), locale) }} · </template>
             {{ overview.confirmed_seats }} / {{ overview.config?.capacity ?? t("events.unlimited") }} {{ t("events.seats") }}
             <template v-if="overview.waitlisted_seats"> · {{ overview.waitlisted_seats }} {{ t("events.waitlist") }}</template>
         </p>
@@ -152,7 +155,10 @@ const columns = computed<TableColumn<Registration>[]>(() => [
             <UFormField :label="t('config.opensAt')" :hint="t('config.opensAtHint')">
                 <UInput v-model="opensAt" type="datetime-local" class="w-full" />
             </UFormField>
-            <UFormField :label="t('config.closesAt')" :hint="t('config.closesAtHint')">
+            <UFormField
+                :label="t('config.closesAt')"
+                :hint="t(kind === 'post' ? 'config.closesAtHintPost' : 'config.closesAtHint')"
+            >
                 <UInput v-model="closesAt" type="datetime-local" class="w-full" />
             </UFormField>
             <UFormField :label="t('config.notifyEmail')" :hint="t('config.notifyEmailHint')" class="sm:col-span-2">
@@ -169,7 +175,7 @@ const columns = computed<TableColumn<Registration>[]>(() => [
         <UInput v-model="search" :placeholder="t('registrations.search')" icon="i-lucide-search" />
         <USelect v-model="status" :items="filterItems" class="w-40" />
         <UButton
-            :to="apiUrl(`/api/registrations/export?event_id=${id}&lang=${locale}`)"
+            :to="apiUrl(`/api/registrations/export?kind=${kind}&event_id=${id}&lang=${locale}`)"
             external
             variant="outline"
             icon="i-lucide-download"
