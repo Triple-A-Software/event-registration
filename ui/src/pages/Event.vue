@@ -186,8 +186,10 @@ const columns = computed<TableColumn<Registration>[]>(() => [
     <UTable :data="registrations" :columns="columns" :loading="loadingRegistrations" :empty="t('registrations.empty')">
         <template #name-cell="{ row }">
             <div class="font-medium text-highlighted">{{ row.original.name }}</div>
+            <div v-if="row.original.organization" class="text-muted">{{ row.original.organization }}</div>
             <div class="text-muted">{{ row.original.email }}</div>
             <div v-if="row.original.phone" class="text-muted">{{ row.original.phone }}</div>
+            <UBadge v-if="row.original.newsletter" :label="t('registrations.newsletter')" variant="subtle" size="sm" />
         </template>
         <template #seats-cell="{ row }">{{ row.original.seats }}</template>
         <template #status-cell="{ row }">

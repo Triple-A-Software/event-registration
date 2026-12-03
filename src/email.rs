@@ -125,10 +125,14 @@ pub fn to_organizer(to: Option<&str>, event: &CmsEvent, r: &Registration, promot
         when(event, lang)
     );
     html.push_str(&row("Name", &r.name));
+    html.push_str(&row(lang.pick("Organisation", "Organization"), r.organization.as_deref().unwrap_or("")));
     html.push_str(&row(lang.pick("E-Mail", "Email"), &r.email));
     html.push_str(&row(lang.pick("Telefon", "Phone"), r.phone.as_deref().unwrap_or("")));
     html.push_str(&row(lang.pick("Plätze", "Seats"), &r.seats.to_string()));
     html.push_str(&row(lang.pick("Anmerkung", "Comment"), r.comment.as_deref().unwrap_or("")));
+    if r.newsletter {
+        html.push_str(&row("Newsletter", lang.pick("ja", "yes")));
+    }
     html.push_str("</table>");
     if !promoted.is_empty() {
         let names: Vec<&str> = promoted.iter().map(|p| p.name.as_str()).collect();

@@ -188,10 +188,13 @@ async fn process(
         && !email.contains(char::is_whitespace)
         && email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.'));
     let too_long = |key: &str, max: usize| get(key).is_some_and(|v| v.chars().count() > max);
-    if name.is_empty() || too_long("name", 120) || !valid_email || too_long("phone", 50) || too_long("comment", 2000) {
+    if name.is_empty() || too_long("name", 120) || too_long("organization", 200) || !valid_email || too_long("phone", 50) || too_long("comment", 2000) {
         return Ok(("error", None));
     }
     let settings = database::get_settings(&state.db).await?;
+    if settings.privacy_url.is_some() && get("privacy").is_none() {
+        return Ok(("error", None));
+    }
     if let Some((provider, _, _)) = antispam::captcha(&settings)
         && !antispam::verify_captcha(&settings, get(antispam::captcha_field(provider))).await
     {
@@ -203,10 +206,12 @@ async fn process(
     let input = NewRegistration {
         event_id,
         name: name.into(),
+        organization: get("organization").map(Into::into),
         email: email.into(),
         phone: get("phone").map(Into::into),
         seats,
         comment: get("comment").map(Into::into),
+        newsletter: settings.newsletter_enabled && get("newsletter").is_some(),
         language: Lang::from_code(get("lang")).code().into(),
         base_url: antispam::site_url(headers),
     };

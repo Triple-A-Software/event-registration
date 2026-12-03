@@ -90,8 +90,8 @@ pub async fn register(
         Err(rejection) => return Ok(Err(rejection)),
     };
     let inserted = sqlx::query_as(
-        r#"insert into registration (kind, event_id, name, email, phone, seats, comment, status, language, base_url)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *"#,
+        r#"insert into registration (kind, event_id, name, email, phone, seats, comment, status, language, base_url, organization, newsletter)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *"#,
     )
     .bind(event.kind)
     .bind(event.id)
@@ -103,6 +103,8 @@ pub async fn register(
     .bind(status)
     .bind(&input.language)
     .bind(&input.base_url)
+    .bind(input.organization.as_deref().map(str::trim).filter(|o| !o.is_empty()))
+    .bind(input.newsletter)
     .fetch_one(&mut *tx)
     .await;
     match inserted {
@@ -373,20 +375,23 @@ pub async fn notify_address(db: &PgPool, kind: Kind, event_id: i32) -> sqlx::Res
 }
 
 pub async fn get_settings(db: &PgPool) -> sqlx::Result<Settings> {
-    sqlx::query_as("select notify_email, captcha_provider, captcha_sitekey, captcha_secret from settings")
+    sqlx::query_as("select notify_email, captcha_provider, captcha_sitekey, captcha_secret, privacy_url, newsletter_enabled from settings")
         .fetch_one(db)
         .await
 }
 
 pub async fn save_settings(db: &PgPool, s: &Settings) -> sqlx::Result<Settings> {
     sqlx::query_as(
-        r#"update settings set notify_email = $1, captcha_provider = $2, captcha_sitekey = $3, captcha_secret = $4
-           returning notify_email, captcha_provider, captcha_sitekey, captcha_secret"#,
+        r#"update settings set notify_email = $1, captcha_provider = $2, captcha_sitekey = $3, captcha_secret = $4,
+           privacy_url = $5, newsletter_enabled = $6
+           returning notify_email, captcha_provider, captcha_sitekey, captcha_secret, privacy_url, newsletter_enabled"#,
     )
     .bind(&s.notify_email)
     .bind(&s.captcha_provider)
     .bind(&s.captcha_sitekey)
     .bind(&s.captcha_secret)
+    .bind(&s.privacy_url)
+    .bind(s.newsletter_enabled)
     .fetch_one(db)
     .await
 }

@@ -165,11 +165,13 @@ pub async fn export(State(state): State<AppState>, Query(q): Query<ExportQuery>)
     let rows = database::list_registrations(&state.db, q.kind, Some(q.event_id), None, None).await?;
     let header = [
         "Name",
+        lang.pick("Organisation", "Organization"),
         lang.pick("E-Mail", "Email"),
         lang.pick("Telefon", "Phone"),
         lang.pick("Plätze", "Seats"),
         "Status",
         lang.pick("Anmerkung", "Comment"),
+        "Newsletter",
         lang.pick("Angemeldet am", "Registered at"),
         lang.pick("Storniert am", "Cancelled at"),
     ];
@@ -185,11 +187,13 @@ pub async fn export(State(state): State<AppState>, Query(q): Query<ExportQuery>)
         csv.push_str(&csv_line(
             [
                 r.name,
+                r.organization.unwrap_or_default(),
                 r.email,
                 r.phone.unwrap_or_default(),
                 r.seats.to_string(),
                 status.into(),
                 r.comment.unwrap_or_default(),
+                if r.newsletter { lang.pick("ja", "yes") } else { "" }.into(),
                 date(r.created_at),
                 r.cancelled_at.map(date).unwrap_or_default(),
             ]
@@ -238,11 +242,21 @@ pub async fn save_settings(State(state): State<AppState>, Json(body): Json<Setti
     {
         return Err(AppError::BadRequest("unknown captcha provider".into()));
     }
+    let privacy_url = clean(body.privacy_url);
+    // it lands in an href, so no javascript: and the like
+    if privacy_url
+        .as_deref()
+        .is_some_and(|u| !(u.starts_with('/') || u.starts_with("https://") || u.starts_with("http://")))
+    {
+        return Err(AppError::BadRequest("privacy_url must start with / or http(s)://".into()));
+    }
     let settings = Settings {
         notify_email: clean(body.notify_email),
         captcha_provider: provider,
         captcha_sitekey: clean(body.captcha_sitekey),
         captcha_secret: clean(body.captcha_secret),
+        privacy_url,
+        newsletter_enabled: body.newsletter_enabled,
     };
     Ok(Json(database::save_settings(&state.db, &settings).await?))
 }

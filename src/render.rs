@@ -117,6 +117,10 @@ fn form(kind: Kind, event_id: i32, path: &str, max_seats: i32, waitlist: bool, s
         r#"<input name="name" type="text" required maxlength="120" autocomplete="name">"#.into(),
     ));
     f.push_str(&field(
+        lang.pick("Organisation (optional)", "Organization (optional)"),
+        r#"<input name="organization" type="text" maxlength="200" autocomplete="organization">"#.into(),
+    ));
+    f.push_str(&field(
         lang.pick("E-Mail", "Email"),
         r#"<input name="email" type="email" required maxlength="254" autocomplete="email">"#.into(),
     ));
@@ -139,6 +143,22 @@ fn form(kind: Kind, event_id: i32, path: &str, max_seats: i32, waitlist: bool, s
         lang.pick("Anmerkung (optional)", "Comment (optional)"),
         r#"<textarea name="comment" rows="3" maxlength="2000"></textarea>"#.into(),
     ));
+    if settings.newsletter_enabled {
+        f.push_str(&format!(
+            r#"<label class="er-check"><input type="checkbox" name="newsletter" value="1"><span>{}</span></label>"#,
+            lang.pick("Ich möchte den Newsletter erhalten.", "I would like to receive the newsletter.")
+        ));
+    }
+    if let Some(url) = &settings.privacy_url {
+        f.push_str(&format!(
+            r#"<label class="er-check"><input type="checkbox" name="privacy" value="1" required><span>{}</span></label>"#,
+            lang.pick(
+                r#"Ich habe die <a href="{url}" target="_blank">Datenschutzerklärung</a> gelesen und stimme der Verarbeitung meiner Daten zu."#,
+                r#"I have read the <a href="{url}" target="_blank">privacy policy</a> and agree to the processing of my data."#,
+            )
+            .replace("{url}", &escape_html(url))
+        ));
+    }
     if let Some((provider, sitekey, _)) = antispam::captcha(settings) {
         let (class, src) = match provider {
             "h-captcha" => ("h-captcha", "https://js.hcaptcha.com/1/api.js"),
@@ -167,6 +187,9 @@ const STYLE: &str = r#"<style>
 .er-form { display: flex; flex-direction: column; gap: 12px; }
 .er-field { display: flex; flex-direction: column; gap: 4px; font-size: .9em; font-weight: 600; }
 .er-field input, .er-field select, .er-field textarea { padding: 9px 11px; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; font-weight: 400; }
+.er-check { display: flex; gap: 8px; align-items: flex-start; font-size: .9em; }
+.er-check input { margin-top: 3px; }
+.er-check a { color: inherit; text-decoration: underline; }
 .er-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .er-toggle > summary { display: inline-block; list-style: none; user-select: none; }
 .er-toggle > summary::-webkit-details-marker { display: none; }
@@ -352,6 +375,20 @@ mod tests {
     }
 
     #[test]
+    fn consent_checkboxes_only_when_configured() {
+        let out = block(Availability::Open { free: None }, &config(1, false), &Settings::default());
+        assert!(!out.contains(r#"name="privacy""#) && !out.contains(r#"name="newsletter""#));
+        let s = Settings {
+            privacy_url: Some("/datenschutz?a=1&b=\"".into()),
+            newsletter_enabled: true,
+            ..Settings::default()
+        };
+        let out = block(Availability::Open { free: None }, &config(1, false), &s);
+        assert!(out.contains(r#"name="privacy" value="1" required"#) && out.contains(r#"name="newsletter""#));
+        assert!(out.contains(r#"href="/datenschutz?a=1&amp;b=&quot;""#));
+    }
+
+    #[test]
     fn captcha_widget_only_when_configured() {
         let s = Settings {
             captcha_provider: Some("turnstile".into()),
@@ -378,10 +415,12 @@ mod tests {
             kind: Kind::Event,
             event_id: 3,
             name: "<b>Ann</b>".into(),
+            organization: None,
             email: "a@example.com".into(),
             phone: None,
             seats: 2,
             comment: None,
+            newsletter: false,
             status: crate::model::RegistrationStatus::Confirmed,
             cancel_token: uuid::Uuid::new_v4(),
             created_at: Utc::now(),

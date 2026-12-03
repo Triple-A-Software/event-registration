@@ -75,10 +75,12 @@ pub struct Registration {
     pub kind: Kind,
     pub event_id: i32,
     pub name: String,
+    pub organization: Option<String>,
     pub email: String,
     pub phone: Option<String>,
     pub seats: i32,
     pub comment: Option<String>,
+    pub newsletter: bool,
     pub status: RegistrationStatus,
     #[serde(skip)]
     pub cancel_token: Uuid,
@@ -96,10 +98,12 @@ pub struct Registration {
 pub struct NewRegistration {
     pub event_id: i32,
     pub name: String,
+    pub organization: Option<String>,
     pub email: String,
     pub phone: Option<String>,
     pub seats: i32,
     pub comment: Option<String>,
+    pub newsletter: bool,
     pub language: String,
     pub base_url: Option<String>,
 }
@@ -136,4 +140,7 @@ pub struct Settings {
     pub captcha_provider: Option<String>,
     pub captcha_sitekey: Option<String>,
     pub captcha_secret: Option<String>,
+    /// page linked from the required privacy checkbox; `None` = no checkbox
+    pub privacy_url: Option<String>,
+    pub newsletter_enabled: bool,
 }

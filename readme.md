@@ -7,6 +7,8 @@ A plugin for [neleto](https://neleto.io/) that adds registrations to neleto's ev
 - Registration can be switched on per event, with a capacity (or unlimited), a maximum number of seats per registration and an optional registration window. By default registration closes when the event starts.
 - Free spots are shown on the event page and in event lists, e.g. "Noch 12 Plätze frei", "Ausgebucht" or "Warteliste".
 - With the waitlist switched on, a fully booked event keeps taking registrations as waitlisted. When someone cancels, the oldest waitlisted registrations move up.
+- The form asks for name, email and optionally organization, phone and a comment.
+- In the settings you can link your privacy policy page: the form then has a required privacy checkbox. A newsletter checkbox can be switched on too, and the choice shows in the admin and the CSV.
 - The confirmation email contains a link to cancel without logging in.
 - In the admin you see the registrations of each event, can cancel or delete them and export them as CSV.
 - Blog articles work the same way, in their own "Blog articles" tab. An article has no start date, so its registration stays open until the "Closes at" date or until it's fully booked.

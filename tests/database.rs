@@ -24,10 +24,12 @@ fn input(email: &str, seats: i32) -> NewRegistration {
     NewRegistration {
         event_id: 1,
         name: "Name".into(),
+        organization: None,
         email: email.into(),
         phone: None,
         seats,
         comment: None,
+        newsletter: false,
         language: "de".into(),
         base_url: None,
     }

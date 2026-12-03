@@ -37,10 +37,12 @@ export interface Registration {
     id: string;
     event_id: number;
     name: string;
+    organization?: string;
     email: string;
     phone?: string;
     seats: number;
     comment?: string;
+    newsletter: boolean;
     status: Status;
     created_at: string;
     cancelled_at?: string;
@@ -52,6 +54,8 @@ export interface Settings {
     captcha_provider?: "h-captcha" | "re-captcha" | "turnstile";
     captcha_sitekey?: string;
     captcha_secret?: string;
+    privacy_url?: string;
+    newsletter_enabled?: boolean;
 }
 
 export const apiUrl = (path: string) => __API_BASE__ + path;

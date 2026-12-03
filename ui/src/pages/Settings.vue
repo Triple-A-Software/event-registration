@@ -43,6 +43,10 @@ async function save() {
             <UFormField :label="t('settings.notifyEmail')" :description="t('settings.notifyEmailHint')">
                 <UInput v-model="settings.notify_email" type="email" class="w-full" />
             </UFormField>
+            <UFormField :label="t('settings.privacyUrl')" :description="t('settings.privacyUrlHint')">
+                <UInput v-model="settings.privacy_url" placeholder="/datenschutz" class="w-full" />
+            </UFormField>
+            <USwitch v-model="settings.newsletter_enabled" :label="t('settings.newsletter')" />
             <UFormField :label="t('settings.captcha')">
                 <USelect v-model="provider" :items="providers" class="w-full" />
             </UFormField>

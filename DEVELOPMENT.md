@@ -18,14 +18,17 @@ The databases are separate, so `event_config.event_id` has no foreign key and ev
 ```
 event_config (1 per CMS event/post, opt.)   registration (n per event_config)
   kind, event_id  PK = CMS event/post id      id uuid, (kind, event_id) FK restrict
-  enabled                                     name, email, phone?, seats, comment?
+  enabled                                     name, organization?, email, phone?, seats, comment?
   capacity?  (null = unlimited)               status: confirmed | waitlisted | cancelled
   max_seats_per_registration                  cancel_token (secret for the cancel link)
-  waitlist_enabled                            created_at, cancelled_at?
+  waitlist_enabled                            newsletter (only if offered and ticked)
+                                              created_at, cancelled_at?
   opens_at?, closes_at? (null = event start)
   notify_email? (null = settings)             language, base_url? (for later mails)
                                             settings (singleton)
                                               notify_email?, captcha_provider/sitekey/secret
+                                              privacy_url? (null = no privacy checkbox)
+                                              newsletter_enabled
 ```
 
 - Free spots = `capacity - sum(seats of confirmed)`. Waitlisted and cancelled registrations take no spots. Nothing is stored as a counter, so it can't drift.
@@ -56,7 +59,7 @@ Pure functions, unit tested:
 | `api` | `/api/events/:id` | GET/PUT an event's config; raising the capacity promotes the waitlist |
 | `api` | `/api/registrations` | GET (by `event_id`, `status`, `q`), PUT `{id, status}`, DELETE `?id=` |
 | `api` | `/api/registrations/export` | CSV per event (`;`, BOM, formula cells defused) |
-| `api` | `/api/settings` | notify address, captcha |
+| `api` | `/api/settings` | notify address, captcha, privacy page, newsletter checkbox |
 | `dashboard_cards` | `/dashboard/upcoming` | next public events with fill level |
 | `ui` | `/ui` | admin UI, Vue + Nuxt UI like form-plugin (`ui/`) |
 
@@ -69,6 +72,7 @@ The events, registrations and export routes take `?kind=post` for blog posts and
 - The form sits collapsed in a `<details class="er-toggle">` behind a button (`.er-open`). An error banner opens it again, and a captcha script loads only once it is open, since captchas can't render hidden.
 - The same cache means **the free-spots count on a cached page can be stale** until the page is re-rendered. The submit always checks against the database, so this can't overbook. It only shows "3 spots left" a little too long.
 - Spam: honeypot field, optional captcha (hCaptcha, reCAPTCHA, Turnstile; only with provider, site key and secret all set), and 10 submits per 10 minutes per IP. The rate limit is in memory, like form-plugin's.
+- Consent: with a privacy page set, the form has a required checkbox linking to it, checked on the server too. With the newsletter on, an optional checkbox; the choice shows in the admin list, the CSV and the organizer mail. The privacy URL lands in an `href`, so the settings only take `/…` or `http(s)://…`.
 - The cancel link only shows a confirm page. The cancellation itself is a POST, because mail scanners follow links.
 
 ## Mails (`src/email.rs`)

@@ -2,7 +2,8 @@ use std::{env, net::SocketAddr};
 
 use axum::{
     Router,
-    routing::{get, post},
+    http::{HeaderValue, header},
+    routing::{get, get_service, post},
 };
 use event_registration::{
     AppState,
@@ -12,6 +13,7 @@ use event_registration::{
 use tokio::net::TcpListener;
 use tower_http::{
     services::ServeDir,
+    set_header::SetResponseHeaderLayer,
     trace::{self, TraceLayer},
 };
 use tracing::Level;
@@ -23,7 +25,14 @@ async fn main() {
     let state = AppState::new(create_db().await, create_cms_db().await);
 
     let router = Router::new()
-        .nest_service("/ui", ServeDir::new("ui/dist"))
+        // without it browsers keep the old index.html after a plugin update and load the old UI
+        .nest_service(
+            "/ui",
+            get_service(ServeDir::new("ui/dist")).layer(SetResponseHeaderLayer::overriding(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache"),
+            )),
+        )
         .route("/helper/event_registration", post(public::registration_helper))
         .route("/helper/event_spots", post(public::spots_helper))
         .route("/helper/post_registration", post(public::post_registration_helper))
